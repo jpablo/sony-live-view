@@ -97,3 +97,7 @@ that only your user account can open. There is no network port.
 
 The names of the commands and of the values come from [libgphoto2](https://github.com/gphoto/libgphoto2) and from the
 menus of the camera.
+
+## License
+
+This project has the [MIT license](LICENSE).
