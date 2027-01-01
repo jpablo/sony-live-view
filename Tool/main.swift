@@ -8,7 +8,8 @@ Use:
   camera-control set <setting> <value>        change a setting
   camera-control frame <new file.jpg>         save one live view frame
   camera-control photo                        take one photo, and save it
-The settings: focus-area, drive-mode, iso, white-balance, d-range-optimizer, file-format, jpeg-size, aspect-ratio
+The settings: focus-area, drive-mode, shutter-speed, aperture, iso, exposure-compensation, white-balance,
+              d-range-optimizer, file-format, jpeg-size, aspect-ratio
 The result: 0 success, 1 problem, 2 no reply from the app, 64 wrong use
 """
 func stop(_ code: Int32, _ text: String) -> Never { FileHandle.standardError.write(Data((text + "\n").utf8)); exit(code) }

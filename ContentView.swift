@@ -76,7 +76,8 @@ private struct Controls: View {
     @Bindable var model: CameraModel
     private let groups: [(String, [Setting])] = [
         ("Focus and drive", [.focusArea, .driveMode]),
-        ("Exposure and color", [.iso, .whiteBalance, .dRangeOptimizer]),
+        ("Exposure", [.shutterSpeed, .aperture, .iso, .exposureCompensation]),
+        ("Color", [.whiteBalance, .dRangeOptimizer]),
         ("Image file", [.fileFormat, .jpegSize, .aspectRatio]),
     ]
     var body: some View {
@@ -125,6 +126,7 @@ private struct SettingRow: View {
             }
             .pickerStyle(.menu)
             .disabled(reading?.changeable != true || model.job != nil)
+            if let reading, !reading.changeable, let help = setting.whenLocked { Text(help).font(.caption).foregroundStyle(.secondary) }
             if let note = setting.note { Text(note).font(.caption).foregroundStyle(.secondary) }
         }
     }

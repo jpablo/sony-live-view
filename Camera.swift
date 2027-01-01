@@ -7,7 +7,7 @@ enum ShutterButton { case half, full; var code: UInt16 { self == .half ? 0xD2C1 
 /// The complete set of commands.
 enum Command {
     case connect(phase: UInt32), propertyList, allProperties, previewFrame   // These commands only read or open the session.
-    case set(DirectWrite), stepISO(Step)                                     // These commands change a setting.
+    case set(DirectWrite), step(Dial, Step)                                  // These commands change a setting.
     case press(ShutterButton, PhotoPermit), release(ShutterButton)           // These commands take a photo.
     case photoInfo(WaitingPhoto), photoData(WaitingPhoto)                    // These commands move a photo to the Mac.
 
@@ -18,7 +18,7 @@ enum Command {
         case .allProperties: 0x9209
         case .previewFrame: 0x1009
         case .set: 0x9205
-        case .stepISO, .press, .release: 0x9207
+        case .step, .press, .release: 0x9207
         case .photoInfo: 0x1008
         case .photoData: 0x1009
         }
@@ -30,7 +30,7 @@ enum Command {
         case .allProperties: []
         case .previewFrame: [0xFFFF_C002]   // The object that holds the newest live view frame.
         case .set(let write): [UInt32(write.code)]
-        case .stepISO: [UInt32(isoCode)]
+        case .step(let dial, _): [UInt32(dial.setting.code)]
         case .press(let button, _), .release(let button): [UInt32(button.code)]
         case .photoInfo, .photoData: [0xFFFF_C001]   // The object that holds the oldest finished photo.
         }
@@ -39,7 +39,7 @@ enum Command {
         switch self {
         case .connect, .propertyList, .allProperties, .previewFrame, .photoInfo, .photoData: nil
         case .set(let write): write.payload
-        case .stepISO(let step): bytes(step.rawValue)
+        case .step(_, let step): bytes(step.code)
         case .press: bytes(UInt16(2))
         case .release: bytes(UInt16(1))
         }

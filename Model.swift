@@ -5,7 +5,6 @@ import Observation
 
 @MainActor @Observable final class CameraModel {
     enum State: Equatable { case searching, connecting, live, failed(String) }
-    enum Message: Equatable { case done(String), problem(String) }
     enum Action: Equatable { case change(Choice), photo }
     struct Job { let action: Action, fromClaude: Bool, reply: ((Message) -> Void)? }
 
@@ -86,6 +85,7 @@ import Observation
 
     private func serve(_ link: CameraLink) async throws {
         let photos = PhotoTaker(camera: link, folder: .standard)
+        let changer = SettingChanger(camera: link, show: { self.show($0) }, betweenSteps: { _ = try await self.showFrame(link) })
         var nextRead = Date.distantPast, lastFrame = Date(), nextSave = Date.distantPast
         while !stopping {
             if Date() >= nextRead {
@@ -102,7 +102,7 @@ import Observation
             state = .live
             if let job {
                 switch job.action {
-                case .change(let choice): finish(await apply(choice, link))
+                case .change(let choice): finish(await changer.apply(choice))
                 case .photo:
                     switch await photos.take() {
                     case .saved(let files): finish(report(files))
@@ -126,7 +126,8 @@ import Observation
         } catch is Refused { return false }
     }
 
-    private func show(_ all: [UInt16: Property]) {
+    /// The tests also use this function, with recorded data.
+    func show(_ all: [UInt16: Property]) {
         let new = Dictionary(uniqueKeysWithValues: Setting.allCases.compactMap { s in Reading(s, in: all).map { (s, $0) } })
         if new != readings { readings = new }   // Without this check, an open menu can close.
         let newInfo = CameraInfo(all)
@@ -140,53 +141,5 @@ import Observation
         lastPhoto = last.file
         let text = files.map { "Photo saved: \($0.file.path)" + ($0.warning.map { " \($0)" } ?? "") }.joined(separator: "\n")
         return files.contains { $0.warning != nil } ? .problem(text) : .done(text)
-    }
-
-    /// Changes one setting. It checks the choice against new data first, and it reports success only after the camera shows the value.
-    private func apply(_ choice: Choice, _ link: CameraLink) async -> Message {
-        let s = choice.setting
-        do {
-            guard let r = Reading(s, in: try properties(in: try await link.send(.allProperties))), r.changeable, r.choices.contains(choice) else {
-                return .problem("The camera does not permit this change to \(s.name) now.")
-            }
-            if let write = choice.directWrite {
-                var reply = ""
-                do { _ = try await link.send(.set(write)) } catch { reply = " \(error)" }   // The read below shows the real result.
-                let seen = try await read(s, link, seconds: 5) { $0 == choice.value }
-                return seen == choice.value ? .done("\(s.name) is now \(choice.name).")
-                    : .problem("\(s.name) did not change to \(choice.name). It is \(s.label(seen)?.name ?? "another value").\(reply)")
-            }
-            return try await stepISO(to: choice, from: r, link)
-        } catch { return .problem("The result of the change to \(s.name) is unknown. \(error)") }
-    }
-
-    private func stepISO(to choice: Choice, from start: Reading, _ link: CameraLink) async throws -> Message {
-        let order = start.choices.map(\.value); var now = start.current, last: Step?
-        for _ in 0...order.count {
-            switch isoMove(from: now, to: choice.value, order: order, last: last) {
-            case .done: return .done("ISO is now \(choice.name).")
-            case .impossible: return .problem("The camera cannot go to \(choice.name). The ISO is \(Setting.iso.label(now)?.name ?? "another value").")
-            case .step(let step):
-                _ = try await link.send(.stepISO(step))
-                let before = now
-                now = try await read(.iso, link, seconds: 3) { $0 != before }
-                guard now != before else { return .problem("The ISO did not move. It is \(Setting.iso.label(now)?.name ?? "another value").") }
-                last = step
-                _ = try await showFrame(link)
-            }
-        }
-        return .problem("The ISO did not reach \(choice.name).")
-    }
-
-    /// Reads until the condition is true or the time ends. It returns the last value.
-    private func read(_ s: Setting, _ link: CameraLink, seconds: Double, until done: (UInt64) -> Bool) async throws -> UInt64 {
-        let end = Date().addingTimeInterval(seconds)
-        while true {
-            let all = try properties(in: try await link.send(.allProperties))
-            guard let value = all[s.code]?.current else { throw Failure("The camera does not report \(s.name).") }
-            show(all)
-            if done(value) || Date() >= end { return value }
-            try await Task.sleep(for: .milliseconds(80))
-        }
     }
 }

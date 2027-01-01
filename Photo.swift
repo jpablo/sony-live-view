@@ -3,10 +3,8 @@ import Foundation
 
 // MARK: - Values that the app reads and does not change
 
-enum Exposure: Equatable { case seconds(Double, text: String), bulb, unknown }
-
 struct CameraInfo: Equatable {
-    let mode: String, takesPhotos: Bool, exposure: Exposure, aperture: String, compensation: String
+    let mode: String, takesPhotos: Bool, exposure: Exposure
     let focusMode: String, manualFocus: Bool, metering: String, battery: Int?, keepsCopyOnCard: Bool
 
     init(_ all: [UInt16: Property]) {
@@ -14,9 +12,7 @@ struct CameraInfo: Equatable {
         let modes: [UInt64: String] = [1: "M", 2: "P", 3: "A", 4: "S", 0x8000: "Auto"]
         mode = value(0x500E).flatMap { modes[$0] } ?? "other"
         takesPhotos = value(0x500E).flatMap { modes[$0] } != nil
-        exposure = Self.exposure(value(0xD20D))
-        aperture = value(0x5007).map { $0 == 0 || $0 >= 0xFFFE ? "unknown" : "f/" + String(format: "%g", Double($0) / 100) } ?? "unknown"
-        compensation = value(0x5010).map { String(format: "%+.1f EV", Double(Int16(truncatingIfNeeded: $0)) / 1000) } ?? "unknown"
+        exposure = Exposure(value(Setting.shutterSpeed.code))
         let focus: [UInt64: String] = [1: "Manual", 2: "AF-S", 0x8004: "AF-C", 0x8005: "AF-A", 0x8006: "DMF"]
         focusMode = value(0x500A).flatMap { focus[$0] } ?? "other"
         manualFocus = value(0x500A) == 1
@@ -24,15 +20,6 @@ struct CameraInfo: Equatable {
         metering = value(0x500B).flatMap { meters[$0] } ?? "other"
         battery = value(0xD218).flatMap { $0 <= 100 ? Int($0) : nil }
         keepsCopyOnCard = value(0xD222) == 0x11 || value(0xD222) == 0x10
-    }
-    /// The high half is the numerator, and the low half is the denominator. Zero is Bulb.
-    static func exposure(_ v: UInt64?) -> Exposure {
-        guard let v else { return .unknown }
-        if v == 0 { return .bulb }
-        let n = v >> 16, d = v & 0xFFFF
-        guard n > 0, d > 0, v < 0xFFFF_FFFF else { return .unknown }
-        let s = Double(n) / Double(d)
-        return .seconds(s, text: n == 1 && d > 1 ? "1/\(d) s" : String(format: "%g s", s))
     }
 }
 
@@ -53,7 +40,7 @@ struct PhotoPermit {
         switch info.exposure {
         case .bulb: return .failure(Failure("The app cannot use Bulb. Set a shutter speed to take a photo."))
         // The noise reduction after a long exposure can take as long as the exposure.
-        case .seconds(let s, _): return .success(PhotoPermit(limit: 2 * s + 15, manualFocus: info.manualFocus))
+        case .seconds(let s): return .success(PhotoPermit(limit: 2 * s + 15, manualFocus: info.manualFocus))
         case .unknown: return .success(PhotoPermit(limit: 75, manualFocus: info.manualFocus))
         }
     }

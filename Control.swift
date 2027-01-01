@@ -79,10 +79,9 @@ extension CameraModel {
     }
     private var statusText: String {
         guard state == .live, let info else { return notReady }
-        let shutter = switch info.exposure { case .seconds(_, let t): t; case .bulb: "Bulb"; case .unknown: "unknown" }
         return ([
             "Camera: connected, battery \(info.battery.map { "\($0)%" } ?? "unknown")",
-            "Mode: \(info.mode), aperture \(info.aperture), shutter speed \(shutter), exposure compensation \(info.compensation)",
+            "Mode: \(info.mode)",
             "Focus mode: \(info.focusMode), metering: \(info.metering)",
             "Photos: saved on this Mac\(info.keepsCopyOnCard ? " and on the card" : " only, not on the card")",
             photoProblem.map { "Photo: not possible now. \($0)" } ?? "Photo: possible now",

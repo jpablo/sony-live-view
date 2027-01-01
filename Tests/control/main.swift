@@ -27,6 +27,8 @@ func mode(_ path: String) -> Int { ((try? FileManager.default.attributesOfItem(a
         let r = bad.isEmpty ? await run() : bad.count == 1 ? await run(bad[0]) : await run(bad[0], bad[1])
         check(r.code == 64, "wrong use: \(bad.joined(separator: " "))")
     }
+    let help = await run().text
+    check(Setting.allCases.allSatisfy { help.contains($0.rawValue) }, "the help of the tool lists each of the \(Setting.allCases.count) settings")
     // A simple handler that records the requests.
     let picture = Data((0..<300_000).map { UInt8(truncatingIfNeeded: $0) }), server = ControlServer(); var seen: [Request.Action] = []
     try server.start { r in

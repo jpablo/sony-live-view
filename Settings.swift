@@ -1,4 +1,4 @@
-// The eight settings, their values, and the decisions about a change. This file has no effects.
+// The eleven settings, their values, and the decisions about a change. This file has no effects.
 import Foundation
 
 struct Failure: Error, CustomStringConvertible { let description: String; init(_ d: String) { description = d } }
@@ -43,7 +43,9 @@ func properties(in data: Data) throws -> [UInt16: Property] {
 
 /// The complete set of settings that the app can change.
 enum Setting: String, CaseIterable, Identifiable {
-    case focusArea = "focus-area", driveMode = "drive-mode", iso, whiteBalance = "white-balance", dRangeOptimizer = "d-range-optimizer"
+    case focusArea = "focus-area", driveMode = "drive-mode"
+    case shutterSpeed = "shutter-speed", aperture, iso, exposureCompensation = "exposure-compensation"
+    case whiteBalance = "white-balance", dRangeOptimizer = "d-range-optimizer"
     case fileFormat = "file-format", jpegSize = "jpeg-size", aspectRatio = "aspect-ratio"
     var id: Self { self }
 
@@ -51,7 +53,10 @@ enum Setting: String, CaseIterable, Identifiable {
         switch self {
         case .focusArea: "Focus Area"
         case .driveMode: "Drive Mode"
+        case .shutterSpeed: "Shutter Speed"
+        case .aperture: "Aperture"
         case .iso: "ISO"
+        case .exposureCompensation: "Exposure Compensation"
         case .whiteBalance: "White Balance"
         case .dRangeOptimizer: "D-Range Optimizer"
         case .fileFormat: "File Format"
@@ -64,14 +69,26 @@ enum Setting: String, CaseIterable, Identifiable {
         switch self {
         case .fileFormat: "A JPEG choice also sets the JPEG quality."
         case .aspectRatio: "A change can move the focus point to the center."
-        case .focusArea, .driveMode, .iso, .whiteBalance, .dRangeOptimizer, .jpegSize: nil
+        case .focusArea, .driveMode, .shutterSpeed, .aperture, .iso, .exposureCompensation, .whiteBalance, .dRangeOptimizer, .jpegSize: nil
+        }
+    }
+    /// What the user can do on the camera when it does not permit a change.
+    var whenLocked: String? {
+        switch self {
+        case .shutterSpeed: "To change it, turn the mode dial to M or S."
+        case .aperture: "To change it, turn the mode dial to M or A."
+        case .exposureCompensation: "To change it, set the exposure compensation dial to 0. In the mode M, also set ISO to ISO AUTO."
+        case .focusArea, .driveMode, .iso, .whiteBalance, .dRangeOptimizer, .fileFormat, .jpegSize, .aspectRatio: nil
         }
     }
     var code: UInt16 {
         switch self {
         case .focusArea: 0xD22C
         case .driveMode: 0x5013
-        case .iso: isoCode
+        case .shutterSpeed: 0xD20D
+        case .aperture: 0x5007
+        case .iso: 0xD21E
+        case .exposureCompensation: 0x5010
         case .whiteBalance: 0x5005
         case .dRangeOptimizer: 0xD201
         case .fileFormat: 0x5004
@@ -81,16 +98,19 @@ enum Setting: String, CaseIterable, Identifiable {
     }
     var width: Int {
         switch self {
-        case .focusArea, .driveMode, .whiteBalance: 2
-        case .iso: 4
+        case .focusArea, .driveMode, .whiteBalance, .aperture, .exposureCompensation: 2
+        case .shutterSpeed, .iso: 4
         case .dRangeOptimizer, .fileFormat, .jpegSize, .aspectRatio: 1
         }
     }
     /// The name of a value, with the menu group for a long list. Nil means that the app does not know the value.
     func label(_ v: UInt64) -> (group: String, name: String)? {
         if self == .driveMode { return driveModeLabel(v) }
-        if self == .iso { return isoLabel(v).map { ("", $0) } }
         let names: [UInt64: String] = switch self {
+        case .shutterSpeed: [v: shutterLabel(v)].compactMapValues { $0 }
+        case .aperture: [v: apertureRange.contains(v) ? String(format: "f/%g", Double(v) / 100) : nil].compactMapValues { $0 }
+        case .iso: [v: v == isoAuto ? "ISO AUTO" : plainISO.contains(v) ? "ISO \(v)" : nil].compactMapValues { $0 }
+        case .exposureCompensation: [v: String(format: "%+.1f EV", Double(Int16(truncatingIfNeeded: v)) / 1000)]
         case .focusArea: [1: "Wide", 2: "Zone", 3: "Center", 0x101: "Flexible Spot: S", 0x102: "Flexible Spot: M",
                           0x103: "Flexible Spot: L", 0x104: "Expand Flexible Spot"]
         case .whiteBalance: [2: "Auto", 4: "Daylight", 0x8011: "Shade", 0x8010: "Cloudy", 6: "Incandescent",
@@ -102,9 +122,35 @@ enum Setting: String, CaseIterable, Identifiable {
                            0x12: "RAW & JPEG, Standard", 0x13: "RAW & JPEG, Fine", 0x14: "RAW & JPEG, Extra fine"]
         case .jpegSize: [1: "L", 2: "M", 3: "S"]
         case .aspectRatio: [1: "3:2", 2: "16:9"]
-        case .driveMode, .iso: [:]
+        case .driveMode: [:]
         }
         return names[v].map { ("", $0) }
+    }
+
+    /// The position of a value on the scale of a setting that accepts only steps: a step up goes to a higher position.
+    /// The setting has no scale when the camera accepts a direct write.
+    private var scale: ((UInt64) -> Double?)? {
+        switch self {
+        case .shutterSpeed: { v in switch Exposure(v) { case .seconds(let s): -s; case .bulb: -.infinity; case .unknown: nil } }
+        case .aperture: { apertureRange.contains($0) ? Double($0) : nil }
+        case .iso: { $0 == isoAuto ? 0 : plainISO.contains($0) ? Double($0) : nil }
+        case .exposureCompensation: { Double(Int16(truncatingIfNeeded: $0)) }
+        case .focusArea, .driveMode, .whiteBalance, .dRangeOptimizer, .fileFormat, .jpegSize, .aspectRatio: nil
+        }
+    }
+    var steps: Bool { scale != nil }
+    /// The app can ask for several steps in one command. The lists of the other two settings have values that the camera passes, so the
+    /// number of steps to a value is not known.
+    var largeSteps: Bool { self == .shutterSpeed || self == .aperture }
+    func position(_ v: UInt64) -> Double? { scale?(v) }
+
+    /// The values for a setting when the camera reports no list. The app only steps to them, so the camera decides if it has the value.
+    var standardValues: [UInt64] {
+        switch self {
+        case .shutterSpeed: standardSpeeds
+        case .aperture: standardApertures
+        case .focusArea, .driveMode, .iso, .exposureCompensation, .whiteBalance, .dRangeOptimizer, .fileFormat, .jpegSize, .aspectRatio: []
+        }
     }
 }
 
@@ -134,11 +180,36 @@ private func driveModeLabel(_ v: UInt64) -> (group: String, name: String)? {
     return (continuous ? "Cont. brackets" : "Single brackets", "\(continuous ? "Cont." : "Single") Bracket: \(size) EV, \(images) images")
 }
 
-let isoCode: UInt16 = 0xD21E, isoAuto: UInt64 = 0xFFFFFF
-
-/// Names only ISO AUTO and the plain values. The test on the camera went from ISO AUTO directly to 50, so 25 is not a real choice.
+/// The app names only ISO AUTO and the plain values. The test on the camera went from ISO AUTO directly to 50, so 25 is not a real choice.
 /// The values above 0xFFFFFF are for noise reduction with several frames. The app does not offer them.
-private func isoLabel(_ v: UInt64) -> String? { v == isoAuto ? "ISO AUTO" : (50...204_800).contains(v) ? "ISO \(v)" : nil }
+let isoAuto: UInt64 = 0xFFFFFF
+private let plainISO: ClosedRange<UInt64> = 50...204_800
+
+/// The aperture is the f-number, multiplied by 100. The values 0, 0xFFFE, and 0xFFFF mean that the lens reports no aperture.
+private let apertureRange: ClosedRange<UInt64> = 50...9900
+/// The two lists have steps of 0.3 EV, as in libgphoto2. Bulb is not in the list, because the app cannot take a photo with it.
+private let standardApertures: [UInt64] = [100, 110, 120, 140, 160, 180, 200, 220, 250, 280, 320, 350, 400, 450, 500, 560, 630, 710, 800, 900, 1000,
+                                           1100, 1300, 1400, 1600, 1800, 2000, 2200, 2500, 2900, 3200, 3600]
+private let standardSpeeds: [UInt64] = [300, 250, 200, 150, 130, 100, 80, 60, 50, 40, 32, 25, 20, 16, 13, 10, 8, 6, 5, 4].map { $0 << 16 | 10 }
+    + [3, 4, 5, 6, 8, 10, 13, 15, 20, 25, 30, 40, 50, 60, 80, 100, 125, 160, 200, 250, 320, 400, 500, 640, 800, 1000, 1250, 1600, 2000, 2500,
+       3200, 4000, 5000, 6400, 8000].map { 1 << 16 | $0 }
+
+/// The time of a shutter speed. The high half of the value is the numerator, and the low half is the denominator. Zero is Bulb.
+enum Exposure: Equatable {
+    case seconds(Double), bulb, unknown
+    init(_ v: UInt64?) {
+        guard let v, v < 0xFFFF_FFFF else { self = .unknown; return }
+        let n = v >> 16, d = v & 0xFFFF
+        self = v == 0 ? .bulb : n > 0 && d > 0 ? .seconds(Double(n) / Double(d)) : .unknown
+    }
+}
+private func shutterLabel(_ v: UInt64) -> String? {
+    switch Exposure(v) {
+    case .bulb: "Bulb"
+    case .seconds(let s): v >> 16 == 1 && v & 0xFFFF > 2 ? "1/\(v & 0xFFFF) s" : String(format: "%g s", s)
+    case .unknown: nil
+    }
+}
 
 // MARK: - A checked choice
 
@@ -146,9 +217,14 @@ private func isoLabel(_ v: UInt64) -> String? { v == isoAuto ? "ISO AUTO" : (50.
 struct Choice: Hashable {
     let setting: Setting, value: UInt64, group: String, name: String
     fileprivate init(_ s: Setting, _ v: UInt64, _ l: (group: String, name: String)) { setting = s; value = v; group = l.group; name = l.name }
-    /// Nil for the ISO, which accepts only single steps.
-    var directWrite: DirectWrite? { setting == .iso ? nil : DirectWrite(self) }
+    var way: Way { setting.steps ? .steps(Dial(setting)) : .write(DirectWrite(self)) }
 }
+
+/// How the app gives a choice to the camera.
+enum Way { case write(DirectWrite), steps(Dial) }
+
+/// A setting that the app can move by steps. Only a `Choice` can make one.
+struct Dial { let setting: Setting; fileprivate init(_ s: Setting) { setting = s } }
 
 struct DirectWrite {
     let code: UInt16, payload: Data
@@ -161,25 +237,37 @@ struct Reading: Equatable {
 
     init?(_ s: Setting, in all: [UInt16: Property]) {
         guard let p = all[s.code], p.width == s.width else { return nil }
-        current = p.current
+        let offered = (p.choices.isEmpty ? s.standardValues : p.choices).compactMap { v in s.label(v).map { Choice(s, v, $0) } }
+        // The camera can list the values in another order, for example with 0 first.
+        choices = s.steps ? offered.sorted { (s.position($0.value) ?? 0) < (s.position($1.value) ?? 0) } : offered
+        // The same shutter speed can have two forms, for example 5/10 and 1/2. The reading uses the form in the list.
+        current = s.position(p.current).flatMap { at in offered.first { s.position($0.value) == at }?.value } ?? p.current
         currentName = s.label(p.current)?.name ?? "Other value (0x\(String(p.current, radix: 16)))"
-        choices = p.choices.compactMap { v in s.label(v).map { Choice(s, v, $0) } }
-        // The camera marks the ISO as read-only, because it accepts only steps.
-        changeable = p.enabled && (p.writable || s == .iso) && !choices.isEmpty
+        // The camera marks a setting as read-only when it accepts only steps.
+        changeable = p.enabled && (p.writable || s.steps) && !choices.isEmpty
     }
 }
 
-// MARK: - The ISO steps
+// MARK: - The steps
 
-enum Step: UInt8 { case up = 0x01, down = 0xFF }
-enum ISOMove: Equatable { case done, step(Step), impossible }
+/// A move of one or more steps in one command. Up goes to a higher position.
+struct Step: Equatable {
+    let up: Bool, count: Int
+    init(up: Bool, count: Int = 1) { self.up = up; self.count = min(max(count, 1), 100) }
+    var code: UInt8 { UInt8(bitPattern: Int8(up ? count : -count)) }
+}
+enum Move: Equatable { case done, step(Step), passed, unknownPosition }
 
-/// The next ISO step. `last` is the step before this one: a turn means that the camera passed the target, so the search stops.
-func isoMove(from current: UInt64, to target: UInt64, order: [UInt64], last: Step?) -> ISOMove {
-    if current == target { return .done }
-    guard let a = order.firstIndex(of: current), let b = order.firstIndex(of: target) else { return .impossible }
-    let next: Step = b > a ? .up : .down
-    return last == nil || last == next ? .step(next) : .impossible
+/// The next move to a value. `order` has the values that the app knows, and `last` is the move before this one.
+/// The a7 III can do only a part of a large move, so the app asks for the rest. When a large move goes too far, the app returns by
+/// single steps. When a single step goes too far, the camera does not have the value, so the search stops.
+func nextMove(_ s: Setting, from current: UInt64, to target: UInt64, order: [UInt64], last: Step?) -> Move {
+    guard let a = s.position(current), let b = s.position(target) else { return .unknownPosition }
+    if a == b { return .done }
+    let up = b > a, turned = last.map { $0.up != up } ?? false
+    if turned, last?.count == 1 { return .passed }
+    guard s.largeSteps, !turned, last?.count != 1 else { return .step(Step(up: up)) }
+    return .step(Step(up: up, count: order.compactMap(s.position).filter { min(a, b)...max(a, b) ~= $0 && $0 != a }.count))
 }
 
 /// The JPEG inside a live view reply, or nil when the reply has no complete JPEG.

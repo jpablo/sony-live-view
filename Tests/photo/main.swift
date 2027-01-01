@@ -10,14 +10,6 @@ func with(_ all: [UInt16: Property], _ code: UInt16, _ value: UInt64, enabled: B
     var out = all; let p = all[code]!
     out[code] = Property(width: p.width, writable: p.writable, enabled: enabled, current: value, choices: p.choices); return out
 }
-func encode(_ all: [UInt16: Property]) -> Data {
-    all.reduce(bytes(UInt64(all.count))) { d, e in
-        let (code, p) = e, type: UInt16 = [1: 2, 2: 4, 4: 6, 8: 8][p.width]!
-        let head = bytes(code) + bytes(type) + bytes(UInt8(p.writable ? 1 : 0)) + bytes(UInt8(p.enabled ? 1 : 2))
-        let list = p.choices.reduce(bytes(UInt8(2)) + bytes(UInt16(p.choices.count))) { $0 + bytes($1).prefix(p.width) }
-        return d + head + bytes(p.current).prefix(p.width) + bytes(p.current).prefix(p.width) + (p.choices.isEmpty ? bytes(UInt8(0)) : list)
-    }
-}
 func description(_ name: String, size: Int, format: UInt16 = 0xB101) -> Data {
     let units = Array(name.utf16) + [0]
     return Data(count: 4) + bytes(format) + Data(count: 2) + bytes(UInt32(size)) + Data(count: 40) + bytes(UInt8(units.count)) + units.reduce(Data()) { $0 + bytes($1) }
@@ -42,7 +34,7 @@ func description(_ name: String, size: Int, format: UInt16 = 0xB101) -> Data {
             log.append("release \(b)")
         case .photoInfo: log.append("info"); if waiting.isEmpty { crashed = true; throw Failure("crash") }; return waiting[0].0
         case .photoData: log.append("data"); if waiting.isEmpty { crashed = true; throw Failure("crash") }; return waiting.removeFirst().1
-        case .connect, .propertyList, .previewFrame, .set, .stepISO: log.append("other")
+        case .connect, .propertyList, .previewFrame, .set, .step: log.append("other")
         }
         return Data()
     }
@@ -55,10 +47,8 @@ func description(_ name: String, size: Int, format: UInt16 = 0xB101) -> Data {
     @Sendable @MainActor func take(_ c: SimulatedCamera) async -> PhotoResult { await PhotoTaker(camera: c, folder: folder).take() }
 
     let info = CameraInfo(recorded)
-    check(info.mode == "P" && info.aperture == "f/2.8" && info.exposure == .seconds(1.0 / 30, text: "1/30 s") && info.compensation == "+0.0 EV"
-          && info.focusMode == "AF-A" && info.metering == "Multi" && !info.keepsCopyOnCard, "the recorded values: P, f/2.8, 1/30 s, AF-A, Multi, PC Only")
-    check(CameraInfo.exposure(0x0064_000A) == .seconds(10, text: "10 s") && CameraInfo.exposure(0) == .bulb && CameraInfo.exposure(0x1_0000) == .unknown, "shutter speeds: 10 s, Bulb, and a bad value")
-    check(CameraInfo(with(recorded, 0x5010, UInt64(UInt16(bitPattern: -700)))).compensation == "-0.7 EV", "a negative exposure compensation")
+    check(info.mode == "P" && info.exposure == .seconds(1.0 / 30) && info.focusMode == "AF-A" && info.metering == "Multi" && !info.keepsCopyOnCard, "the recorded values: P, 1/30 s, AF-A, Multi, PC Only")
+    check(Exposure(0x0064_000A) == .seconds(10) && Exposure(0) == .bulb && Exposure(0x1_0000) == .unknown && Exposure(0xFFFF_FFFF) == .unknown && Exposure(nil) == .unknown, "shutter speeds: 10 s, Bulb, and a bad value")
     check(CameraInfo(with(recorded, 0xD222, 0x11)).keepsCopyOnCard, "PC+Camera keeps a copy on the card")
 
     if case .success(let p) = PhotoPermit.check(recorded) { check(p.limit > 15 && p.limit < 16, "a permit in P with Single Shooting") } else { check(false, "a permit in P with Single Shooting") }
