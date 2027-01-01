@@ -18,8 +18,8 @@ let out = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true), cha
 }
 /// Uses the same request as the control. True when the camera shows the value.
 @MainActor func set(_ m: CameraModel, _ s: Setting, _ v: UInt64) async -> Bool {
-    let start = Date(); m.request(s, v)
-    _ = await wait(40) { m.pending == nil }
+    let start = Date(); m.change(s, to: v)
+    _ = await wait(40) { m.job == nil }
     let ok = m.readings[s]?.current == v
     print("\(ok ? "pass" : "FAIL")  \(m.message.map { "\($0)" } ?? "no message") (\(String(format: "%.1f", Date().timeIntervalSince(start))) s)")
     return ok
@@ -50,7 +50,7 @@ let app = NSApplication.shared
 app.setActivationPolicy(.accessory)
 Task { @MainActor in
     let model = CameraModel()
-    let w = NSWindow(contentRect: NSRect(x: 80, y: 80, width: 1180, height: 640), styleMask: [.titled], backing: .buffered, defer: false)
+    let w = NSWindow(contentRect: NSRect(x: 80, y: 80, width: 1180, height: 700), styleMask: [.titled], backing: .buffered, defer: false)
     w.title = "Sony Live View test"; w.contentView = NSHostingView(rootView: ContentView(model: model)); w.orderFront(nil)
     model.start()
     let code = await test(model, w)

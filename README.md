@@ -1,7 +1,7 @@
 # Sony Live View
 
 A small Mac app for the Sony a7 III (ILCE-7M3). It shows the live view of the camera through USB.
-It also changes eight settings:
+It also takes photos, and it changes eight settings:
 
 - Focus Area and Drive Mode
 - ISO, White Balance, and D-Range Optimizer
@@ -9,11 +9,13 @@ It also changes eight settings:
 
 The app uses only Apple frameworks. It needs no other software.
 
-## Before you take photos
+## Where the photos go
 
-This app does not save photos, and it has no shutter command. In the PC Remote mode, the camera sends new photos only to
-the computer, unless you change Still Img. Save Dest. Before you take photos, close the app and set USB Connection to
-Mass Storage.
+In the PC Remote mode, the camera sends each new photo to the Mac. The app saves it in `~/Pictures/Sony Live View`, and it
+never writes over a file. This is also true for a photo that you take with the shutter button on the camera.
+
+To keep a copy on the memory card, set Still Img. Save Dest. to PC+Camera before you connect the cable. The menu item is
+in Setup, PC Remote Settings.
 
 ## Use
 
@@ -34,7 +36,26 @@ access to use the camera. macOS can ask again after each build, because the sign
 
 Choose a value in a menu. The app changes the camera, reads the value back, and shows the result.
 
+## Control from the command line
+
+The app also accepts commands from the tool `camera-control`, so that Claude can control the camera. The app must be open.
+
+```bash
+tool="Sony Live View.app/Contents/MacOS/camera-control"
+"$tool" status
+"$tool" choices white-balance
+"$tool" set white-balance Daylight
+"$tool" frame /tmp/frame.jpg
+"$tool" photo
+```
+
+The window shows each change. To stop this control, turn off "Let Claude control the camera". The tool uses a socket file
+that only your user account can open. There is no network port.
+
 ## Limits
+
+- The shutter works only with Single Shooting, in the modes P, A, S, M, and Auto. It does not work with Bulb.
+- One real photo is tested: a RAW file in P mode, with PC Only. The other cases are tested only with a simulated camera.
 
 - The app is tested with one camera (firmware 4.01) on macOS 27.0.1 with Apple silicon. Older versions are not tested.
 - ISO changes in single steps, at about 0.7 seconds for each step.
@@ -45,6 +66,9 @@ Choose a value in a menu. The app changes the camera, reads the value back, and 
 ## Safety rules in the code
 
 - The app can write only the eight settings. The list of commands in `Camera.swift` is closed.
+- A press of the shutter needs a `PhotoPermit`. The app makes one only after a check of the camera state.
+- One request gives one press. The app never repeats a press, and it always releases the button.
+- The app asks for a photo only when the camera reports one. A wrong request can crash the camera.
 - The app writes only a value that the camera offers at that moment. Only `Reading` in `Settings.swift` can make a `Choice`.
 - The window shows the values that the camera reports. A change is complete only when the camera shows the new value.
 - One loop in `Model.swift` sends all commands, so two commands never run at the same time.
@@ -55,14 +79,16 @@ Choose a value in a menu. The app changes the camera, reads the value back, and 
 |---|---|
 | `Settings.swift` | The settings, the value names, and the decisions. It has no effects. |
 | `Camera.swift` | The USB connection and the list of commands |
-| `Model.swift` | The loop that reads frames and applies changes |
+| `Photo.swift` | The check before a photo, the press, and the transfer to the Mac |
+| `Model.swift` | The loop that reads frames and does each job |
+| `Wire.swift`, `Control.swift`, `Tool/main.swift` | The messages, the app side, and the command tool |
 | `ContentView.swift`, `App.swift` | The window and the app |
 | `Tests/data/ilce-7m3-properties.bin` | Property data that the camera sent, for the tests |
 
 ## Tests
 
 ```bash
-./test.sh          # the decisions, with recorded data and no camera
+./test.sh          # recorded data and a simulated camera
 ./test.sh camera   # also the window with the camera, with no change to a setting
 ./test.sh change   # also two changes, and the app restores each value
 ```

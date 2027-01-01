@@ -2,10 +2,14 @@
 import Foundation
 import ImageCaptureCore
 
-/// The complete set of commands. There is no command for the shutter.
+enum ShutterButton { case half, full; var code: UInt16 { self == .half ? 0xD2C1 : 0xD2C2 } }
+
+/// The complete set of commands.
 enum Command {
     case connect(phase: UInt32), propertyList, allProperties, previewFrame   // These commands only read or open the session.
     case set(DirectWrite), stepISO(Step)                                     // These commands change a setting.
+    case press(ShutterButton, PhotoPermit), release(ShutterButton)           // These commands take a photo.
+    case photoInfo(WaitingPhoto), photoData(WaitingPhoto)                    // These commands move a photo to the Mac.
 
     var code: UInt16 {
         switch self {
@@ -14,7 +18,9 @@ enum Command {
         case .allProperties: 0x9209
         case .previewFrame: 0x1009
         case .set: 0x9205
-        case .stepISO: 0x9207
+        case .stepISO, .press, .release: 0x9207
+        case .photoInfo: 0x1008
+        case .photoData: 0x1009
         }
     }
     var params: [UInt32] {
@@ -25,13 +31,17 @@ enum Command {
         case .previewFrame: [0xFFFF_C002]   // The object that holds the newest live view frame.
         case .set(let write): [UInt32(write.code)]
         case .stepISO: [UInt32(isoCode)]
+        case .press(let button, _), .release(let button): [UInt32(button.code)]
+        case .photoInfo, .photoData: [0xFFFF_C001]   // The object that holds the oldest finished photo.
         }
     }
     var payload: Data? {
         switch self {
-        case .connect, .propertyList, .allProperties, .previewFrame: nil
+        case .connect, .propertyList, .allProperties, .previewFrame, .photoInfo, .photoData: nil
         case .set(let write): write.payload
         case .stepISO(let step): bytes(step.rawValue)
+        case .press: bytes(UInt16(2))
+        case .release: bytes(UInt16(1))
         }
     }
 }
@@ -73,8 +83,9 @@ struct Refused: Error, CustomStringConvertible { let code: UInt16; var descripti
 }
 
 /// One session with one camera. The model sends one command at a time.
-@MainActor final class CameraLink: NSObject, @preconcurrency ICCameraDeviceDelegate {
+@MainActor final class CameraLink: NSObject, CameraPort, @preconcurrency ICCameraDeviceDelegate {
     let device: ICCameraDevice
+    private(set) var openedAt = Date.distantFuture
     private(set) var removed = false
     private let opened = Once<Bool>(), closed = Once<Bool>(); private var transaction: UInt32 = 1
     init(_ d: ICCameraDevice) { device = d; super.init(); d.delegate = self }
@@ -85,6 +96,7 @@ struct Refused: Error, CustomStringConvertible { let code: UInt16; var descripti
         _ = try await opened.value(timeout: 120, "Open the session")
         for phase: UInt32 in [1, 2] { _ = try await send(.connect(phase: phase)) }
         _ = try await send(.propertyList); _ = try await send(.connect(phase: 3))
+        openedAt = Date()
         try await Task.sleep(for: .seconds(2))   // The first values after the connection are not valid yet.
     }
     func close() async {
@@ -98,7 +110,8 @@ struct Refused: Error, CustomStringConvertible { let code: UInt16; var descripti
     private func requestOpen() { device.requestOpenSession() }
     private func requestClose() { device.requestCloseSession() }
 
-    func send(_ c: Command) async throws -> Data {
+    func send(_ c: Command) async throws -> Data { try await send(c, timeout: 5) }
+    func send(_ c: Command, timeout: Double) async throws -> Data {
         guard !removed else { throw Failure("The camera disconnected.") }
         let packet = bytes(UInt32(12 + 4 * c.params.count)) + bytes(UInt16(1)) + bytes(c.code) + bytes(transaction)
             + c.params.reduce(Data()) { $0 + bytes($1) }
@@ -113,7 +126,7 @@ struct Refused: Error, CustomStringConvertible { let code: UInt16; var descripti
                 reply.set(code == 0x2001 ? .success(data) : .failure(Refused(code: code)))
             }
         }
-        return try await reply.value(timeout: 5, "Command 0x\(String(c.code, radix: 16))")
+        return try await reply.value(timeout: timeout, "Command 0x\(String(c.code, radix: 16))")
     }
     func device(_ d: ICDevice, didOpenSessionWithError e: Error?) { opened.set(e.map { .failure($0) } ?? .success(true)) }
     func device(_ d: ICDevice, didCloseSessionWithError e: Error?) { closed.set(e.map { .failure($0) } ?? .success(true)) }

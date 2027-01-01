@@ -4,7 +4,11 @@ struct ContentView: View {
     let model: CameraModel
     var body: some View {
         HStack(spacing: 0) {
-            Preview(model: model).frame(minWidth: 480, maxWidth: .infinity, minHeight: 420, maxHeight: .infinity)
+            VStack(spacing: 0) {
+                Preview(model: model).frame(minWidth: 480, maxWidth: .infinity, minHeight: 380, maxHeight: .infinity)
+                Divider()
+                PhotoBar(model: model)
+            }
             Divider()
             Controls(model: model).frame(width: 330)
         }
@@ -49,8 +53,27 @@ private struct Status: View {
     }
 }
 
-private struct Controls: View {
+private struct PhotoBar: View {
     let model: CameraModel
+    var body: some View {
+        HStack(spacing: 14) {
+            Button("Take Photo", systemImage: "camera.shutter.button") { model.takePhoto() }
+                .controlSize(.large)
+                .disabled(model.state != .live || model.job != nil || model.photoProblem != nil)
+            if let info = model.info {
+                Text(model.photoProblem ?? (info.keepsCopyOnCard ? "Photos go to this Mac and to the card."
+                    : "Photos go only to this Mac. To keep a copy on the card, set Still Img. Save Dest. to PC+Camera."))
+                    .font(.callout).foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 0)
+            if let photo = model.lastPhoto { Button("Show \(photo.lastPathComponent)") { NSWorkspace.shared.activateFileViewerSelecting([photo]) } }
+        }
+        .padding(.horizontal, 14).padding(.vertical, 10).background(Color(nsColor: .windowBackgroundColor))
+    }
+}
+
+private struct Controls: View {
+    @Bindable var model: CameraModel
     private let groups: [(String, [Setting])] = [
         ("Focus and drive", [.focusArea, .driveMode]),
         ("Exposure and color", [.iso, .whiteBalance, .dRangeOptimizer]),
@@ -66,14 +89,14 @@ private struct Controls: View {
             .formStyle(.grouped)
             Divider()
             VStack(alignment: .leading, spacing: 8) {
-                switch (model.pending, model.message) {
-                case (let choice?, _): Label("The app sets \(choice.setting.name) to \(choice.name)…", systemImage: "hourglass")
+                switch (model.job, model.message) {
+                case (let job?, _): Label(text(job), systemImage: "hourglass")
                 case (nil, .done(let text)): Label(text, systemImage: "checkmark.circle").foregroundStyle(.green)
                 case (nil, .problem(let text)): Label(text, systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
                 case (nil, nil): Label("Choose a value to change the camera.", systemImage: "camera")
                 }
-                Text("This app does not save photos. Before you take photos, close the app and set USB Connection to Mass Storage.")
-                    .font(.caption).foregroundStyle(.secondary)
+                Toggle("Let Claude control the camera", isOn: $model.claudeMayControl)
+                if let problem = model.controlProblem { Text("Claude cannot control the camera. \(problem)").font(.caption).foregroundStyle(.orange) }
             }
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading).padding(14).background(Color(nsColor: .windowBackgroundColor))
@@ -81,12 +104,18 @@ private struct Controls: View {
     }
 }
 
+/// The text for a job that runs now.
+private func text(_ job: CameraModel.Job) -> String {
+    let who = job.fromClaude ? "Claude" : "The app"
+    return switch job.action { case .change(let c): "\(who) sets \(c.setting.name) to \(c.name)…"; case .photo: "\(who) takes a photo…" }
+}
+
 private struct SettingRow: View {
     let model: CameraModel, setting: Setting
     var body: some View {
         let reading = model.readings[setting]
         VStack(alignment: .leading, spacing: 4) {
-            Picker(setting.name, selection: Binding(get: { reading?.current ?? 0 }, set: { model.request(setting, $0) })) {
+            Picker(setting.name, selection: Binding(get: { reading?.current ?? 0 }, set: { model.change(setting, to: $0) })) {
                 if let reading {
                     if !reading.choices.contains(where: { $0.value == reading.current }) { Text(reading.currentName).tag(reading.current) }
                     ForEach(groups(reading.choices), id: \.0) { title, choices in
@@ -95,7 +124,7 @@ private struct SettingRow: View {
                 } else { Text("—").tag(UInt64(0)) }
             }
             .pickerStyle(.menu)
-            .disabled(reading?.changeable != true || model.pending != nil)
+            .disabled(reading?.changeable != true || model.job != nil)
             if let note = setting.note { Text(note).font(.caption).foregroundStyle(.secondary) }
         }
     }

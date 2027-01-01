@@ -42,8 +42,9 @@ func properties(in data: Data) throws -> [UInt16: Property] {
 // MARK: - The settings
 
 /// The complete set of settings that the app can change.
-enum Setting: CaseIterable, Identifiable {
-    case focusArea, driveMode, iso, whiteBalance, dRangeOptimizer, fileFormat, jpegSize, aspectRatio
+enum Setting: String, CaseIterable, Identifiable {
+    case focusArea = "focus-area", driveMode = "drive-mode", iso, whiteBalance = "white-balance", dRangeOptimizer = "d-range-optimizer"
+    case fileFormat = "file-format", jpegSize = "jpeg-size", aspectRatio = "aspect-ratio"
     var id: Self { self }
 
     var name: String {
