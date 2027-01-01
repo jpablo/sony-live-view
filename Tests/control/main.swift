@@ -2,6 +2,7 @@
 // Use: control <camera-control program>
 import Foundation
 
+setvbuf(stdout, nil, _IOLBF, 0)   // The report stays complete if the process stops.
 setenv("SONY_LIVE_VIEW_SOCKET", NSTemporaryDirectory() + "slv-\(getpid())/control.sock", 1)
 let tool = CommandLine.arguments[1], folder = (socketPath as NSString).deletingLastPathComponent
 var failures = 0
@@ -42,6 +43,10 @@ func mode(_ path: String) -> Int { ((try? FileManager.default.attributesOfItem(a
     _ = try withSocketAddress(socketPath) { connect(fd, $0, $1) }; try writeAll(fd, Data("nonsense".utf8)); shutdown(fd, SHUT_WR)
     let bad = await Task.detached { try? JSONDecoder().decode(Reply.self, from: readAll(fd, limit: 1_000_000)) }.value; close(fd)
     check(bad?.ok == false, "a bad request gets an error, and the app continues")
+    // A program that disconnects immediately must not stop the app.
+    for _ in 1...200 { let c = socket(AF_UNIX, SOCK_STREAM, 0); _ = try withSocketAddress(socketPath) { connect(c, $0, $1) }; close(c) }
+    try await Task.sleep(for: .milliseconds(300))
+    check(await run("status").code == 0, "200 programs that disconnect immediately: the app still answers")
     check((try? ControlServer().start { _ in Reply(ok: true, text: "") }) == nil, "a second app does not take the socket")
     server.stop()
     check(!FileManager.default.fileExists(atPath: socketPath), "the socket file is removed at the end")

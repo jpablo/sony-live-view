@@ -8,6 +8,9 @@ final class ControlServer: @unchecked Sendable {   // `start` and `stop` run on 
     init(path: String = socketPath) { self.path = path }
 
     @MainActor func start(_ handler: @escaping @MainActor (Request) async -> Reply) throws {
+        // A write to a program that disconnected must give an error, and must not stop the app. The socket option alone is not
+        // sufficient, because macOS refuses it for a connection that already ended.
+        signal(SIGPIPE, SIG_IGN)
         let folder = (path as NSString).deletingLastPathComponent
         try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         let probe = socket(AF_UNIX, SOCK_STREAM, 0); defer { close(probe) }
@@ -29,11 +32,14 @@ final class ControlServer: @unchecked Sendable {   // `start` and `stop` run on 
             guard client >= 0 else { return }
             setLimit(client, seconds: 5)
             Task.detached {
+                defer { close(client) }
                 let reply: Reply
-                do { reply = await handler(try JSONDecoder().decode(Request.self, from: readAll(client, limit: 65_536))) }
-                catch { reply = Reply(ok: false, text: "The app could not read the request. \(error)") }
+                do {
+                    let data = try readAll(client, limit: 65_536)
+                    if data.isEmpty { return }   // The program disconnected, for example a second copy of the app that looks for the first.
+                    reply = await handler(try JSONDecoder().decode(Request.self, from: data))
+                } catch { reply = Reply(ok: false, text: "The app could not read the request. \(error)") }
                 do { try writeAll(client, try JSONEncoder().encode(reply)) } catch { print("control reply: \(error)") }
-                close(client)
             }
         }
         s.setCancelHandler { close(fd) }

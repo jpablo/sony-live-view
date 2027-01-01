@@ -18,8 +18,9 @@ data=Tests/data/ilce-7m3-properties.bin
 ( build camera-control Wire.swift Tool/main.swift && build control $app Wire.swift Control.swift Tests/control/main.swift && .build/control .build/camera-control ) >| .build/control.txt 2>&1 & c=$!
 failed=0
 for part in decisions:$a photo:$b control:$c; do
-  wait ${part#*:} || failed=1
+  code=0; wait ${part#*:} || code=$?
   echo "== ${part%:*}"; cat .build/${part%:*}.txt
+  [[ $code == 0 ]] || { failed=1; echo "FAIL  ${part%:*} stopped with exit code $code"; }
 done
 [[ $failed == 0 ]] || { echo "A TEST FAILED"; exit 1; }
 [[ -n "$mode" ]] || exit 0
